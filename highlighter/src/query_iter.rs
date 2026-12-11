@@ -298,6 +298,8 @@ where
         let injection = Injection {
             range: node.byte_range(),
             layer: syntax.root,
+            node_range: node.byte_range(),
+            node_kind: node.kind_id(),
             pattern_range: node.byte_range(),
             pattern: Pattern::SENTINEL,
         };

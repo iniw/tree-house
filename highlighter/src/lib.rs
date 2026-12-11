@@ -212,6 +212,11 @@ impl Syntax {
 pub struct Injection {
     pub range: Range,
     pub layer: Layer,
+    /// Byte range of the node captured as `@injection.content`.
+    pub node_range: Range,
+    /// Kind ID of the captured node, which distinguishes it from ancestors or descendants
+    /// with the same range.
+    pub node_kind: u16,
     /// Range of the node the match is rooted at. A narrowed query must cover all of it to find
     /// the match again.
     pattern_range: Range,
@@ -353,6 +358,8 @@ mod unit_tests {
         Injection {
             range: start..end,
             layer: Layer(0),
+            node_range: start..end,
+            node_kind: 0,
             pattern_range: start..end,
             pattern: Pattern::SENTINEL,
         }

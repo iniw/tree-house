@@ -476,9 +476,12 @@ impl InjectionsQuery {
         if rerun.iter().any(|mat| mat.scope.is_some() || overlaps(mat)) {
             return false;
         }
+        // Edits only map the node range approximately. Compare the kind as well because
+        // the content node can share a range with a child.
         let rerun = rerun.iter().flat_map(|mat| {
+            let node = (mat.node.byte_range(), mat.node.kind_id());
             intersect_ranges(mat.include_children, mat.node.clone(), parent_ranges)
-                .map(|range| (range, Some(mat.language), mat.pattern))
+                .map(move |range| (range, node.clone(), Some(mat.language), mat.pattern))
         });
         let kept = old
             .iter()
@@ -486,6 +489,7 @@ impl InjectionsQuery {
             .map(|injection| {
                 (
                     injection.range.clone(),
+                    (injection.node_range.clone(), injection.node_kind),
                     language(injection.layer),
                     injection.pattern,
                 )
@@ -677,6 +681,7 @@ impl Syntax {
         let mut combined_injections: HashMap<InjectionScope, Layer> = HashMap::with_capacity(32);
         for mat in matches {
             let matched_node_range = mat.node.byte_range();
+            let matched_node_kind = mat.node.kind_id();
             let mut insert_position = injections.len();
             // if a parent node already has an injection ignore this injection
             // in theory the first condition would be enough to detect that
@@ -749,6 +754,8 @@ impl Syntax {
                 injections.push(Injection {
                     range,
                     layer,
+                    node_range: matched_node_range.clone(),
+                    node_kind: matched_node_kind,
                     pattern_range: mat.extent.clone(),
                     pattern: mat.pattern,
                 });
@@ -828,6 +835,8 @@ impl Syntax {
         }
         for injection in &mut self.layer_mut(layer).injections {
             injection.range = map.down(injection.range.start)..map.down(injection.range.end);
+            injection.node_range =
+                map.down(injection.node_range.start)..map.up(injection.node_range.end);
             injection.pattern_range =
                 map.down(injection.pattern_range.start)..map.up(injection.pattern_range.end);
         }
