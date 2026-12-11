@@ -49,6 +49,8 @@ pub enum InjectionLanguageMarker<'a> {
     /// name by longest matching regex.
     Match(RopeSlice<'a>),
     Filename(RopeSlice<'a>),
+    /// The injected text starting at the shebang. Lines in a block quote may still contain
+    /// the quote markers.
     Shebang(RopeSlice<'a>),
 }
 
@@ -246,8 +248,8 @@ impl InjectionsQuery {
                 marker = SHEBANG_REGEX
                     .captures_iter(regex_cursor::Input::new(lines))
                     .map(|cap| {
-                        let cap = lines.byte_slice(cap.get_group(1).unwrap().range());
-                        InjectionLanguageMarker::Shebang(cap)
+                        let start = cap.get_group(0).unwrap().range().start;
+                        InjectionLanguageMarker::Shebang(node_slice.byte_slice(start..))
                     })
                     .next()
             } else if capture == self.injection_content_capture {
