@@ -4,14 +4,13 @@ use std::mem::replace;
 use std::ops::RangeBounds;
 
 use hashbrown::{HashMap, HashSet};
-use ropey::RopeSlice;
 
 use crate::{
     locals::{Scope, ScopeCursor},
     Injection, Language, Layer, Range, Syntax, TREE_SITTER_MATCH_LIMIT,
 };
 use tree_sitter::{
-    Capture, InactiveQueryCursor, Node, Pattern, Query, QueryCursor, QueryMatch, RopeInput,
+    Capture, InactiveQueryCursor, Node, Pattern, Query, QueryCursor, QueryMatch, StrInput,
 };
 
 /// A single capture produced by the capture-based iterator.
@@ -48,8 +47,8 @@ pub(crate) trait IterStrategy<'a, 'tree>: Sized {
     /// Advance the cursor to produce the next peeked item.
     /// Returns `None` and leaves `cursor` as `None` when exhausted.
     fn next_item<Loader: QueryLoader<'a>>(
-        cursor: &mut Option<QueryCursor<'a, 'tree, RopeInput<'a>>>,
-        source: RopeSlice<'_>,
+        cursor: &mut Option<QueryCursor<'a, 'tree, StrInput<'a>>>,
+        source: &str,
         scope_cursor: &mut ScopeCursor<'tree>,
         language: Language,
         loader: &Loader,
@@ -68,8 +67,8 @@ impl<'a, 'tree> IterStrategy<'a, 'tree> for CaptureStrategy {
     type Peeked = MatchedNode<'tree>;
 
     fn next_item<Loader: QueryLoader<'a>>(
-        cursor: &mut Option<QueryCursor<'a, 'tree, RopeInput<'a>>>,
-        source: RopeSlice<'_>,
+        cursor: &mut Option<QueryCursor<'a, 'tree, StrInput<'a>>>,
+        source: &str,
         scope_cursor: &mut ScopeCursor<'tree>,
         language: Language,
         loader: &Loader,
@@ -120,8 +119,8 @@ impl<'a, 'tree> IterStrategy<'a, 'tree> for MatchStrategy {
     type Peeked = CapturedMatch<'tree>;
 
     fn next_item<Loader: QueryLoader<'a>>(
-        cursor: &mut Option<QueryCursor<'a, 'tree, RopeInput<'a>>>,
-        source: RopeSlice<'_>,
+        cursor: &mut Option<QueryCursor<'a, 'tree, StrInput<'a>>>,
+        source: &str,
         scope_cursor: &mut ScopeCursor<'tree>,
         language: Language,
         loader: &Loader,
@@ -170,7 +169,7 @@ impl<'a, 'tree> IterStrategy<'a, 'tree> for MatchStrategy {
 }
 
 struct LayerIter<'a, 'tree, S: IterStrategy<'a, 'tree>> {
-    cursor: Option<QueryCursor<'a, 'tree, RopeInput<'a>>>,
+    cursor: Option<QueryCursor<'a, 'tree, StrInput<'a>>>,
     peeked: Option<S::Peeked>,
     language: Language,
     scope_cursor: ScopeCursor<'tree>,
@@ -179,7 +178,7 @@ struct LayerIter<'a, 'tree, S: IterStrategy<'a, 'tree>> {
 impl<'a, 'tree, S: IterStrategy<'a, 'tree>> LayerIter<'a, 'tree, S> {
     fn peek<Loader: QueryLoader<'a>>(
         &mut self,
-        source: RopeSlice<'_>,
+        source: &str,
         loader: &Loader,
     ) -> Option<&S::Peeked> {
         if self.peeked.is_none() {
@@ -212,7 +211,7 @@ struct ActiveLayer<'a, 'tree, S: IterStrategy<'a, 'tree>, LayerState> {
 struct QueryIterLayerManager<'a, 'tree, Loader, S: IterStrategy<'a, 'tree>, LayerState> {
     range: Range,
     loader: Loader,
-    src: RopeSlice<'a>,
+    src: &'a str,
     syntax: &'tree Syntax,
     active_layers: HashMap<Layer, Box<ActiveLayer<'a, 'tree, S, LayerState>>>,
     active_injections: Vec<Injection>,
@@ -243,7 +242,7 @@ where
                         .and_then(|query| Some((query, layer.tree()?.root_node())))
                         .map(|(query, node)| {
                             InactiveQueryCursor::new(self.range.clone(), TREE_SITTER_MATCH_LIMIT)
-                                .execute_query(query, &node, RopeInput::new(self.src))
+                                .execute_query(query, &node, StrInput::new(self.src))
                         })
                 };
                 Box::new(ActiveLayer {
@@ -280,7 +279,7 @@ where
 {
     pub fn new(
         syntax: &'tree Syntax,
-        src: RopeSlice<'a>,
+        src: &'a str,
         loader: Loader,
         range: impl RangeBounds<u32>,
     ) -> Self {
@@ -292,7 +291,7 @@ where
         let end = match range.end_bound() {
             std::ops::Bound::Included(&i) => i + 1,
             std::ops::Bound::Excluded(&i) => i,
-            std::ops::Bound::Unbounded => src.len_bytes() as u32,
+            std::ops::Bound::Unbounded => src.len() as u32,
         };
         let range = start..end;
         let node = syntax.tree().root_node();
@@ -319,7 +318,7 @@ where
     }
 
     #[inline]
-    pub fn source(&self) -> RopeSlice<'a> {
+    pub fn source(&self) -> &'a str {
         self.layer_manager.src
     }
 
@@ -479,7 +478,7 @@ where
 {
     pub fn new(
         syntax: &'tree Syntax,
-        src: RopeSlice<'a>,
+        src: &'a str,
         loader: Loader,
         range: impl RangeBounds<u32>,
     ) -> Self {
@@ -487,7 +486,7 @@ where
     }
 
     #[inline]
-    pub fn source(&self) -> RopeSlice<'a> {
+    pub fn source(&self) -> &'a str {
         self.0.source()
     }
 
@@ -576,7 +575,7 @@ where
 {
     pub fn new(
         syntax: &'tree Syntax,
-        src: RopeSlice<'a>,
+        src: &'a str,
         loader: Loader,
         range: impl RangeBounds<u32>,
     ) -> Self {
@@ -629,7 +628,7 @@ pub trait QueryLoader<'a> {
         &self,
         _lang: Language,
         _match: &QueryMatch<'_, '_>,
-        _source: RopeSlice<'_>,
+        _source: &str,
         _locals_cursor: &ScopeCursor<'_>,
     ) -> bool {
         true

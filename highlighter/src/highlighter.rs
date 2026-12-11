@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::cmp;
 use std::fmt;
 use std::mem::replace;
@@ -13,7 +12,6 @@ use crate::query_iter::{MatchedNode, QueryIter, QueryIterEvent, QueryLoader};
 use crate::{Injection, Language, Layer, Syntax};
 use arc_swap::ArcSwap;
 use hashbrown::{HashMap, HashSet};
-use ropey::RopeSlice;
 use tree_sitter::{
     query::{self, InvalidPredicateError, Query, UserPredicate},
     Capture, Grammar,
@@ -241,7 +239,7 @@ pub enum HighlightEvent {
 impl<'a, 'tree: 'a, Loader: LanguageLoader> Highlighter<'a, 'tree, Loader> {
     pub fn new(
         syntax: &'tree Syntax,
-        src: RopeSlice<'a>,
+        src: &'a str,
         loader: &'a Loader,
         range: impl RangeBounds<u32>,
     ) -> Self {
@@ -485,17 +483,13 @@ impl<'a, 'tree: 'a, Loader: LanguageLoader> Highlighter<'a, 'tree, Loader> {
         let highlight = if is_local_reference {
             // If this capture was a `@local.reference` from the locals queries, look up the
             // text of the node in the current locals cursor and use that highlight.
-            let text: Cow<str> = self
-                .query
-                .source()
-                .byte_slice(range.start as usize..range.end as usize)
-                .into();
+            let text = &self.query.source()[range.start as usize..range.end as usize];
             let Some(definition) = self
                 .query
                 .syntax()
                 .layer(self.current_layer)
                 .locals
-                .lookup_reference(node.scope, &text)
+                .lookup_reference(node.scope, text)
                 .filter(|def| range.start >= def.range.end)
             else {
                 return;
@@ -599,7 +593,7 @@ impl<'a, T: LanguageLoader> QueryLoader<'a> for HighlightQueryLoader<&'a T> {
         &self,
         lang: Language,
         mat: &QueryMatch<'_, '_>,
-        source: RopeSlice<'_>,
+        source: &str,
         locals_cursor: &ScopeCursor<'_>,
     ) -> bool {
         let highlight_query = &self
@@ -621,12 +615,10 @@ impl<'a, T: LanguageLoader> QueryLoader<'a> for HighlightQueryLoader<&'a T> {
         {
             let has_local_reference = mat.matched_nodes().any(|n| {
                 let range = n.node.byte_range();
-                let text: Cow<str> = source
-                    .byte_slice(range.start as usize..range.end as usize)
-                    .into();
+                let text = &source[range.start as usize..range.end as usize];
                 locals_cursor
                     .locals
-                    .lookup_reference(locals_cursor.current_scope(), &text)
+                    .lookup_reference(locals_cursor.current_scope(), text)
                     .is_some_and(|def| range.start >= def.range.start)
             });
             if has_local_reference {

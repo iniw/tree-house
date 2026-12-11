@@ -676,7 +676,7 @@ fn highlighter_no_panic_overlapping_captures_missing_theme() {
     let source = "@a.B";
     let syntax = Syntax::new(source.into(), loader.get("python"), PARSE_TIMEOUT, &loader)
         .expect("parse should succeed");
-    let mut highlighter = Highlighter::new(&syntax, source.into(), &loader, 0..);
+    let mut highlighter = Highlighter::new(&syntax, source, &loader, 0..);
     while highlighter.next_event_offset() != u32::MAX {
         highlighter.advance();
     }
@@ -714,7 +714,7 @@ fn highlighter_ancestor_highlight_not_replaced_by_child_capture() {
     let source = "@a.B";
     let syntax = Syntax::new(source.into(), loader.get("python"), PARSE_TIMEOUT, &loader)
         .expect("parse should succeed");
-    let mut highlighter = Highlighter::new(&syntax, source.into(), &loader, 0..);
+    let mut highlighter = Highlighter::new(&syntax, source, &loader, 0..);
 
     // Advance past events before `B` (offset 3).
     let offset_of_b = source.find('B').unwrap() as u32;
@@ -1691,14 +1691,13 @@ fn bench_update() {
     );
 
     // construct a highlighter and advance it over a 4KB viewport
-    let rope = ropey::Rope::from_str(&text);
     let viewport_start = text.find("## Section 150").unwrap() as u32;
     let viewport = viewport_start..(viewport_start + 4000).min(text.len() as u32);
     let frames = env("BENCH_FRAMES", 500);
     let start = std::time::Instant::now();
     let mut events = 0;
     for _ in 0..frames {
-        let mut highlighter = Highlighter::new(&syntax, rope.slice(..), &loader, viewport.clone());
+        let mut highlighter = Highlighter::new(&syntax, &text, &loader, viewport.clone());
         while highlighter.next_event_offset() != u32::MAX {
             events += highlighter.advance().1.count();
         }
@@ -2254,8 +2253,7 @@ fn child_injection_at_range_seam() {
     let syntax = Syntax::new(text.into(), lang, PARSE_TIMEOUT, &loader).unwrap();
     let config = loader.get_config(lang).unwrap();
     let query = tree_sitter::Query::new(config.grammar, "", |_, _| unreachable!()).unwrap();
-    let rope = ropey::Rope::from_str(text);
-    let events = QueryIter::<_, ()>::new(&syntax, rope.slice(..), |_| Some(&query), 0u32..);
+    let events = QueryIter::<_, ()>::new(&syntax, text, |_| Some(&query), 0u32..);
     let offsets: Vec<u32> = events.map(|event| event.start_byte()).collect();
     assert!(offsets.is_sorted(), "events went backwards: {offsets:?}");
 }
@@ -2371,11 +2369,11 @@ fn highlighter_seek() {
             .collect()
     }
     let end = LAYERED_DOC.len() as u32;
-    let mut highlighter = Highlighter::new(&syntax, LAYERED_DOC.into(), &loader, 0..end);
+    let mut highlighter = Highlighter::new(&syntax, LAYERED_DOC, &loader, 0..end);
     let expected = highlights_from(&mut highlighter, 0, end);
     for anchor in ["Title", "alpha + 1", "beta: u32", "<!-- b"] {
         let pos = LAYERED_DOC.find(anchor).unwrap() as u32 + 2;
-        let mut highlighter = Highlighter::new(&syntax, LAYERED_DOC.into(), &loader, 0..end);
+        let mut highlighter = Highlighter::new(&syntax, LAYERED_DOC, &loader, 0..end);
         highlighter.seek(pos);
         assert_eq!(
             highlights_from(&mut highlighter, pos, end),

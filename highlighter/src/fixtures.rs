@@ -1,5 +1,6 @@
 use pretty_assertions::StrComparison;
 use ropey::{Rope, RopeSlice};
+use std::borrow::Cow;
 use std::fmt::Write;
 use std::fs;
 use std::ops::{Bound, RangeBounds};
@@ -193,7 +194,8 @@ pub fn highlighter_fixture(
         Bound::Unbounded => src.len_bytes(),
     };
     let ident = " ".repeat(comment_prefix.width());
-    let mut highlighter = Highlighter::new(syntax, src, &loader, start as u32..);
+    let text = Cow::from(src);
+    let mut highlighter = Highlighter::new(syntax, &text, &loader, start as u32..);
     let mut pos = highlighter.next_event_offset();
     // A document without any highlight events reports u32::MAX as the first offset.
     if pos == u32::MAX {
@@ -331,7 +333,8 @@ pub fn injections_fixture(
     let lang = syntax.layer(syntax.root).language;
     let language_config = loader.get_config(lang).unwrap();
     let query = Query::new(language_config.grammar, "", |_, _| unreachable!()).unwrap();
-    let mut query_iter = QueryIter::<_, ()>::new(syntax, src, |_| Some(&query), start as u32..);
+    let text = Cow::from(src);
+    let mut query_iter = QueryIter::<_, ()>::new(syntax, &text, |_| Some(&query), start as u32..);
     let event = query_iter.next();
     let mut injection_stack = Vec::new();
     let mut pos = if let Some(QueryIterEvent::EnterInjection(injection)) = event {

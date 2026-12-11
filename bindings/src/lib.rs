@@ -3,6 +3,7 @@ mod node;
 mod parser;
 pub mod query;
 mod query_cursor;
+mod str_input;
 mod tree;
 mod tree_cursor;
 
@@ -20,6 +21,7 @@ pub use query::{Capture, Pattern, Query, QueryStr};
 pub use query_cursor::{
     with_query_progress, InactiveQueryCursor, MatchedNode, MatchedNodeIdx, QueryCursor, QueryMatch,
 };
+pub use str_input::StrInput;
 pub use tree::{InputEdit, RangeArray, Tree};
 pub use tree_cursor::TreeCursor;
 
