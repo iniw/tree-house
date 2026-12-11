@@ -345,7 +345,8 @@ static const uint16_t PATTERN_DONE_MARKER = UINT16_MAX;
 static const uint16_t NONE = UINT16_MAX;
 static const uint32_t CAPTURE_LIST_NONE = UINT32_MAX;
 static const TSSymbol WILDCARD_SYMBOL = 0;
-static const unsigned OP_COUNT_PER_QUERY_CALLBACK_CHECK = 100;
+// Check often so a query stops close to its deadline.
+static const unsigned OP_COUNT_PER_QUERY_CALLBACK_CHECK = 10;
 
 /**********
  * Stream
@@ -3921,16 +3922,17 @@ static inline bool ts_query_cursor__advance(
     if (self->query_options && self->query_options->progress_callback) {
       self->query_state.current_byte_offset = ts_node_start_byte(ts_tree_cursor_current_node(&self->cursor));
     }
+    // A stopped query can still hold a finished match. Mark it halted so
+    // `ts_query_cursor_next_capture` does not advance it again.
     if (
-      did_match ||
-      self->halted ||
-      (
-        self->operation_count == 0 &&
-        (
-          (self->query_options && self->query_options->progress_callback && self->query_options->progress_callback(&self->query_state))
-        )
-      )
+      !did_match &&
+      !self->halted &&
+      self->operation_count == 0 &&
+      self->query_options && self->query_options->progress_callback && self->query_options->progress_callback(&self->query_state)
     ) {
+      self->halted = true;
+    }
+    if (did_match || self->halted) {
       return did_match;
     }
 

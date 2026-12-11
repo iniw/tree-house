@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::mem::take;
 use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -141,21 +142,38 @@ impl Syntax {
             } else {
                 Some(Vec::new())
             };
-            self.run_injection_query(
-                layer,
-                source,
-                loader,
-                |layer| queue.push(layer),
-                spans.clone(),
-            );
-            // A theme change can enable skipped definitions without changing the tree. The scopes
-            // are then rebuilt from the cached captures.
-            let layer_data = self.layer(layer);
-            let locals_changed = loader
-                .get_config(layer_data.language)
-                .is_some_and(|config| layer_data.locals.configuration_changed(config));
-            if reparse || locals_changed {
-                self.run_local_query(layer, source, loader, spans);
+            let stopped = Cell::new(None);
+            let mut progress = || {
+                let error = if cancel.is_some_and(|cancel| cancel.load(Ordering::Relaxed)) {
+                    Error::Cancelled
+                } else if Instant::now() >= deadline {
+                    Error::Timeout
+                } else {
+                    return ControlFlow::Continue(());
+                };
+                stopped.set(Some(error));
+                ControlFlow::Break(())
+            };
+            tree_sitter::with_query_progress(&mut progress, || {
+                self.run_injection_query(
+                    layer,
+                    source,
+                    loader,
+                    |layer| queue.push(layer),
+                    spans.clone(),
+                );
+                // A theme change can enable skipped definitions without changing the tree. The scopes
+                // are then rebuilt from the cached captures.
+                let layer_data = self.layer(layer);
+                let locals_changed = loader
+                    .get_config(layer_data.language)
+                    .is_some_and(|config| layer_data.locals.configuration_changed(config));
+                if reparse || locals_changed {
+                    self.run_local_query(layer, source, loader, spans);
+                }
+            });
+            if let Some(error) = stopped.take() {
+                return Err(error);
             }
         }
 

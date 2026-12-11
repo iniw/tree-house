@@ -1,9 +1,10 @@
 use core::slice;
-use std::cell::UnsafeCell;
+use std::cell::{Cell, UnsafeCell};
+use std::ffi::c_void;
 use std::marker::PhantomData;
 use std::mem;
-use std::ops::Range;
-use std::ptr::NonNull;
+use std::ops::{ControlFlow, Range};
+use std::ptr::{self, NonNull};
 
 use crate::node::NodeRaw;
 use crate::query::{Capture, Pattern, Query, QueryData};
@@ -13,6 +14,62 @@ enum QueryCursorData {}
 
 thread_local! {
     static CURSOR_CACHE: UnsafeCell<Vec<InactiveQueryCursor>> = UnsafeCell::new(Vec::with_capacity(8));
+}
+
+thread_local! {
+    static QUERY_PROGRESS: Cell<Option<NonNull<dyn FnMut() -> ControlFlow<()>>>> = const { Cell::new(None) };
+}
+
+/// Runs `f` with a progress callback for queries on the current thread. A query stops reporting
+/// matches when `progress` returns [`ControlFlow::Break`]. The caller must check whether the
+/// callback stopped the query.
+pub fn with_query_progress<T>(progress: &mut dyn FnMut() -> ControlFlow<()>, f: impl FnOnce() -> T) -> T {
+    struct Restore(Option<NonNull<dyn FnMut() -> ControlFlow<()>>>);
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            QUERY_PROGRESS.set(self.0);
+        }
+    }
+
+    // SAFETY: the pointer only lives in `QUERY_PROGRESS` until `_restore` drops at the end of this function, while
+    // `progress` is borrowed.
+    let progress: NonNull<dyn FnMut() -> ControlFlow<()> + '_> = NonNull::from(progress);
+    let progress = unsafe {
+        mem::transmute::<NonNull<dyn FnMut() -> ControlFlow<()> + '_>, NonNull<dyn FnMut() -> ControlFlow<()>>>(
+            progress,
+        )
+    };
+    let _restore = Restore(QUERY_PROGRESS.replace(Some(progress)));
+    f()
+}
+
+#[repr(C)]
+struct RawQueryCursorState {
+    payload: *mut c_void,
+    current_byte_offset: u32,
+}
+
+#[repr(C)]
+struct RawQueryCursorOptions {
+    payload: *mut c_void,
+    progress_callback: unsafe extern "C" fn(state: *mut RawQueryCursorState) -> bool,
+}
+
+// SAFETY: the options hold no data, only a function that reads a thread-local.
+unsafe impl Sync for RawQueryCursorOptions {}
+
+static QUERY_OPTIONS: RawQueryCursorOptions = RawQueryCursorOptions {
+    payload: ptr::null_mut(),
+    progress_callback: query_progress,
+};
+
+unsafe extern "C" fn query_progress(_state: *mut RawQueryCursorState) -> bool {
+    QUERY_PROGRESS.get().is_some_and(|mut progress| {
+        // SAFETY: `with_query_progress` keeps the callback alive while it is set, and no other code borrows it.
+        let progress = unsafe { progress.as_mut() };
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(progress)).map_or(true, |flow| flow.is_break())
+    })
 }
 
 /// SAFETY: must not call itself recursively
@@ -191,7 +248,13 @@ impl InactiveQueryCursor {
         input: I,
     ) -> QueryCursor<'a, 'tree, I::Input> {
         let ptr = self.ptr;
-        unsafe { ts_query_cursor_exec(ptr.as_ptr(), query.raw.as_ref(), node.as_raw()) };
+        if QUERY_PROGRESS.get().is_some() {
+            unsafe {
+                ts_query_cursor_exec_with_options(ptr.as_ptr(), query.raw.as_ref(), node.as_raw(), &QUERY_OPTIONS)
+            };
+        } else {
+            unsafe { ts_query_cursor_exec(ptr.as_ptr(), query.raw.as_ref(), node.as_raw()) };
+        }
         mem::forget(self);
         QueryCursor {
             query,
@@ -336,6 +399,13 @@ extern "C" {
 
     /// Start running a given query on a given node.
     fn ts_query_cursor_exec(self_: *mut QueryCursorData, query: &QueryData, node: NodeRaw);
+    /// Start a query with a progress callback that can stop it.
+    fn ts_query_cursor_exec_with_options(
+        self_: *mut QueryCursorData,
+        query: &QueryData,
+        node: NodeRaw,
+        options: &RawQueryCursorOptions,
+    );
     /// Manage the maximum number of in-progress matches allowed by this query
     /// cursor.
     ///
