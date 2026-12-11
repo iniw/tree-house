@@ -298,8 +298,39 @@ static inline int64_t ts_tree_cursor_goto_first_child_for_byte_and_point(
   return -1;
 }
 
+// Move to the first visible child that ends after `goal_byte` and return its index, or
+// return -1 if there is none. Continue with the next sibling when a hidden child extends
+// past `goal_byte` without a visible child there.
+static int64_t ts_tree_cursor__goto_first_child_for_byte(
+  TreeCursor *self,
+  uint32_t goal_byte,
+  uint32_t visible_child_index
+) {
+  bool visible;
+  TreeCursorEntry entry;
+  CursorChildIterator iterator = ts_tree_cursor_iterate_children(self);
+  while (ts_tree_cursor_child_iterator_next(&iterator, &entry, &visible)) {
+    Length entry_end = length_add(entry.position, ts_subtree_size(*entry.subtree));
+    uint32_t visible_child_count = ts_subtree_visible_child_count(*entry.subtree);
+    if (entry_end.bytes > goal_byte) {
+      if (visible) {
+        array_push(&self->stack, entry);
+        return visible_child_index;
+      }
+      if (visible_child_count > 0) {
+        array_push(&self->stack, entry);
+        int64_t index = ts_tree_cursor__goto_first_child_for_byte(self, goal_byte, visible_child_index);
+        if (index >= 0) return index;
+        self->stack.size--;
+      }
+    }
+    visible_child_index += visible ? 1 : visible_child_count;
+  }
+  return -1;
+}
+
 int64_t ts_tree_cursor_goto_first_child_for_byte(TSTreeCursor *self, uint32_t goal_byte) {
-  return ts_tree_cursor_goto_first_child_for_byte_and_point(self, goal_byte, POINT_ZERO);
+  return ts_tree_cursor__goto_first_child_for_byte((TreeCursor *)self, goal_byte, 0);
 }
 
 int64_t ts_tree_cursor_goto_first_child_for_point(TSTreeCursor *self, TSPoint goal_point) {
