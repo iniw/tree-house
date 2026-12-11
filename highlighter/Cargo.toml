@@ -36,3 +36,6 @@ version = "0.3"
 package = "tree-house-bindings"
 path = "../bindings"
 features = ["ropey"]
+
+[lints.rust]
+deprecated = "allow"
