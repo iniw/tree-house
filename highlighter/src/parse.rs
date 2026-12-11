@@ -28,8 +28,18 @@ impl Syntax {
     /// highlighting until the next [`Syntax::parse`]. Can be called several times before
     /// parsing.
     pub fn edit(&mut self, edits: &[tree_sitter::InputEdit]) {
+        self.edit_until(edits, || false);
+    }
+
+    /// Edits the trees, checking `stop` before each edit. Returns `false` if `stop` returns
+    /// `true`. Drop the syntax if the edits stopped, because some trees may be partly edited.
+    pub fn edit_until(
+        &mut self,
+        edits: &[tree_sitter::InputEdit],
+        mut stop: impl FnMut() -> bool,
+    ) -> bool {
         if edits.is_empty() {
-            return;
+            return true;
         }
         let map = EditMap::new(edits);
         let layers: Vec<Layer> = self
@@ -52,6 +62,9 @@ impl Syntax {
                 } else {
                     // Edits are in old coordinates: applying them in reverse keeps them valid.
                     for edit in edits[..reaching].iter().rev() {
+                        if stop() {
+                            return false;
+                        }
                         tree.edit(edit);
                     }
                 }
@@ -69,6 +82,7 @@ impl Syntax {
             .collect();
         edited.extend(map.edited_regions());
         self.edited = merge_regions(edited);
+        true
     }
 
     /// Re-parses the layers touched by edits since the last successful parse, and re-runs
